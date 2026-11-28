@@ -10,15 +10,17 @@ from hashlib import sha256
 import json
 from zoneinfo import ZoneInfo
 
-MODEL = "gpt-6.1-sol"
+MODEL = "gpt-6.1-sol"  # Model used by historical receipts without a model field.
+NEXT_MODEL = "gpt-6.2-sol"
+PUBLICATION_MODELS = (MODEL, NEXT_MODEL)
 SCHEME = "sol_publication_usd_v1"
 TIMEZONE = ZoneInfo("Australia/Sydney")
 DAILY_MICRO_USD = 1_000_000
 MONTHLY_MICRO_USD = 30_000_000
 OUTPUT_LIMIT = 2048
 MAX_INPUT_TOKENS = 32768  # deliberately below long-context pricing boundaries
-PRICE_CHECKED = "2026-11-09"
-PRICE_EXPIRES = datetime(2026, 12, 9, tzinfo=TIMEZONE)
+PRICE_CHECKED = "2026-11-29"
+PRICE_EXPIRES = datetime(2026, 12, 29, tzinfo=TIMEZONE)
 ADVISORY_LOCK = 823640218776  # shared by all processes using this publication ledger
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 COUNT_FIELDS = {"model", "instructions", "input", "tools", "tool_choice", "reasoning", "truncation"}
@@ -30,7 +32,7 @@ HUMAN_EVALUATION_PATTERNS = ["%" + marker.replace("_", "\\_") + "%" for marker i
 
 
 def is_normal_publication(profile, model, requested_runs, created_by):
-    return (profile == "gpt-5.5" and model == MODEL and requested_runs == 1
+    return (profile == "gpt-5.5" and model in PUBLICATION_MODELS and requested_runs == 1
             and not any(marker in (created_by or "").casefold() for marker in HUMAN_EVALUATION_MARKERS))
 
 
@@ -60,7 +62,7 @@ def check_price(now):
 
 def prepare_body(body):
     body = deepcopy(body)
-    if body.get("model") != MODEL or set(body) - (COUNT_FIELDS | {"max_output_tokens", "prompt_cache_options"}):
+    if body.get("model") not in PUBLICATION_MODELS or set(body) - (COUNT_FIELDS | {"max_output_tokens", "prompt_cache_options"}):
         raise BudgetBlocked("Unsupported publication model or request pricing options")
     if body.get("max_output_tokens", OUTPUT_LIMIT) != OUTPUT_LIMIT:
         raise BudgetBlocked("Publication output limit must remain 2048")
@@ -99,7 +101,7 @@ def quote_request(client, body, *, now):
     # output $5/M, ceil to avoid rounding down. No cache discounts assumed.
     reserved = (inputs * 5 + OUTPUT_LIMIT * 20 + 3) // 4
     return body, {
-        "scheme": SCHEME, "reserved_micro_usd": reserved, "input_tokens": inputs,
+        "scheme": SCHEME, "model": body["model"], "reserved_micro_usd": reserved, "input_tokens": inputs,
         "max_output_tokens": OUTPUT_LIMIT, "body_sha256": fingerprint(body),
         "price_checked": PRICE_CHECKED, "price_expires": PRICE_EXPIRES.isoformat(),
         "input_micro_usd_per_token": "1.25", "output_micro_usd_per_token": "5",
@@ -136,7 +138,7 @@ def period_totals(entries, now):
 def legacy_reservation(body, metadata, created_at, updated_at):
     """Conservative bootstrap, not an assertion of the historical invoice."""
     request = (metadata.get("request_payload") or {}).get("body") or {}
-    if request.get("model") != MODEL or (metadata.get("api_mode") or "") != "responses":
+    if request.get("model") not in PUBLICATION_MODELS or (metadata.get("api_mode") or "") != "responses":
         raise BudgetBlocked("Unverified legacy publication model/API pricing")
     if request.get("service_tier", "default") not in {"default", "auto"} or (body or {}).get("service_tier", "default") != "default":
         raise BudgetBlocked("Unverified legacy publication service tier")
@@ -165,6 +167,8 @@ def read_entries(cur, now):
     for (entry,) in cur.fetchall():
         if not isinstance(entry, dict) or entry.get("scheme") != SCHEME:
             raise BudgetBlocked("Unknown publication budget ledger version")
+        if entry.get("model", MODEL) not in PUBLICATION_MODELS:
+            raise BudgetBlocked("Unknown publication budget ledger model")
         if entry.get("breach"):
             raise BudgetBlocked("Publication provider usage exceeded its reservation; reconciliation required")
         entries.append(entry)
@@ -177,12 +181,12 @@ def read_entries(cur, now):
         LEFT JOIN translation_prompt_profiles p ON p.id::text=b.metadata->>'profile_id'
         LEFT JOIN translation_run_requests request ON request.id=b.local_id
         WHERE b.purpose='translation' AND (p.name='gpt-5.5' OR p.id IS NULL)
-          AND (b.metadata->>'model'=%s OR COALESCE(b.metadata->>'model','')='')
+          AND (b.metadata->>'model'=ANY(%s) OR COALESCE(b.metadata->>'model','')='')
           AND (request.requested_runs=1 OR request.id IS NULL)
           AND NOT (LOWER(COALESCE(request.created_by,'')) LIKE ANY(%s))
           AND NOT (b.metadata ? 'publication_budget')
           AND (b.updated_at >= %s OR b.status='submitted' OR j.status NOT IN ('completed','failed','expired','cancelled'))
-    """, (MODEL, HUMAN_EVALUATION_PATTERNS, month_start))
+    """, (list(PUBLICATION_MODELS), HUMAN_EVALUATION_PATTERNS, month_start))
     for body, metadata, created, updated, status, job_status, provider_id, profile_name, requested_runs in cur.fetchall():
         if profile_name is None or requested_runs is None:
             raise BudgetBlocked("Unknown legacy publication classification requires reconciliation")
@@ -193,7 +197,7 @@ def read_entries(cur, now):
     cur.execute("""
         SELECT COUNT(*) FROM translation_runs r LEFT JOIN translation_prompt_profiles p ON p.id=r.profile_id
         LEFT JOIN translation_run_requests request ON request.id=r.request_id
-        WHERE (p.name='gpt-5.5' OR p.id IS NULL) AND (r.model=%s OR COALESCE(r.model,'')='')
+        WHERE (p.name='gpt-5.5' OR p.id IS NULL) AND (r.model=ANY(%s) OR COALESCE(r.model,'')='')
           AND (request.requested_runs=1 OR request.id IS NULL)
           AND NOT (LOWER(COALESCE(request.created_by,'')) LIKE ANY(%s))
           AND r.completed_at >= %s AND NOT EXISTS (
@@ -202,7 +206,7 @@ def read_entries(cur, now):
               AND (r.request_payload_json->>'custom_id'=b.custom_id
                    OR (r.request_payload_json->>'transport' IS NULL
                        AND b.status='completed' AND b.updated_at=r.completed_at)))
-    """, (MODEL, HUMAN_EVALUATION_PATTERNS, month_start))
+    """, (list(PUBLICATION_MODELS), HUMAN_EVALUATION_PATTERNS, month_start))
     if cur.fetchone()[0]:
         raise BudgetBlocked("Unverified standard publication usage requires budget reconciliation")
     return entries
@@ -214,7 +218,8 @@ def reserve_item(cur, *, job_id, custom_id, request_id, metadata, quote, body):
     cur.execute("SELECT clock_timestamp()")
     now = cur.fetchone()[0]
     check_price(now)
-    if quote.get("scheme") != SCHEME or quote.get("body_sha256") != fingerprint(body) or prepare_body(body) != body:
+    if (quote.get("scheme") != SCHEME or quote.get("model") != body.get("model")
+            or quote.get("body_sha256") != fingerprint(body) or prepare_body(body) != body):
         raise BudgetBlocked("Counted publication payload changed before reservation")
     cur.execute("""
         SELECT COUNT(*) FROM openai_batch_items
@@ -284,7 +289,11 @@ def report_status(cur, now):
 
 def response_breaches_quote(body, quote):
     """Provider contract/pricing changes require reconciliation before more work."""
-    if body.get("model") not in {None, MODEL} or body.get("service_tier", "default") != "default":
+    expected_model = quote.get("model", MODEL)  # Receipts before this rollout were 6.1-only.
+    reported_model = body.get("model")
+    if (expected_model not in PUBLICATION_MODELS
+            or reported_model not in ({None, MODEL} if expected_model == MODEL else {expected_model})
+            or body.get("service_tier", "default") != "default"):
         return True
     options = body.get("prompt_cache_options")
     if options is not None and (

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-PRICING_AS_OF = "2026-10-07"
+PRICING_AS_OF = "2026-11-29"
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,12 @@ class ModelPricing:
 
 
 MODEL_PRICING = {
+    "gpt-6.2-sol": ModelPricing(
+        model="gpt-6.2-sol",
+        input_per_million=2.00,
+        output_per_million=10.00,
+        source_url="https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+    ),
     "gpt-6.1-sol": ModelPricing(
         model="gpt-6.1-sol",
         input_per_million=2.00,

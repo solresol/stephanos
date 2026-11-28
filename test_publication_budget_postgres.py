@@ -11,6 +11,7 @@ from datetime import datetime,timedelta
 from types import SimpleNamespace
 import psycopg2
 import publication_budget as b
+import publication_rollout as rollout
 
 @unittest.skipUnless(os.environ.get("STEPHANOS_TEST_POSTGRES") == "1", "set STEPHANOS_TEST_POSTGRES=1 for an isolated local cluster")
 class PublicationBudgetPostgresTests(unittest.TestCase):
@@ -28,11 +29,11 @@ class PublicationBudgetPostgresTests(unittest.TestCase):
         cls.conn=psycopg2.connect(host=cls.root,port=65479,dbname='postgres',user=os.environ['USER'])
         cls.conn.autocommit=True
         with cls.conn.cursor() as c:
-            c.execute('''CREATE TABLE openai_batch_jobs(id int primary key,status text,openai_batch_id text);
+            c.execute('''CREATE TABLE openai_batch_jobs(id int primary key,status text,openai_batch_id text,model text);
 CREATE TABLE openai_batch_items(id serial primary key,batch_job_id int,custom_id text unique,purpose text,local_id int,metadata jsonb,response_json jsonb,status text default 'submitted',created_at timestamptz default now(),updated_at timestamptz default now());
 CREATE TABLE translation_prompt_profiles(id int primary key,name text);
 CREATE TABLE translation_runs(profile_id int,completed_at timestamptz,request_id int,run_index int,request_payload_json jsonb,model text default 'gpt-6.1-sol');
-CREATE TABLE translation_run_requests(id int primary key,requested_runs int,created_by text);''')
+CREATE TABLE translation_run_requests(id int primary key,requested_runs int,created_by text,profile_id int default 1,model text default 'gpt-6.1-sol',status text default 'completed');''')
     @classmethod
     def tearDownClass(cls):
         cls.conn.close()
@@ -41,7 +42,7 @@ CREATE TABLE translation_run_requests(id int primary key,requested_runs int,crea
         cls.price_patch.stop()
     def setUp(self):
         with self.conn.cursor() as c:
-            c.execute("TRUNCATE openai_batch_items,openai_batch_jobs,translation_prompt_profiles,translation_runs,translation_run_requests RESTART IDENTITY; INSERT INTO translation_run_requests SELECT id,1,'enqueue_translation_runs.py' FROM generate_series(1,5000) AS id; INSERT INTO openai_batch_jobs VALUES(1,'creating',NULL); INSERT INTO translation_prompt_profiles VALUES(1,'gpt-5.5')")
+            c.execute("TRUNCATE openai_batch_items,openai_batch_jobs,translation_prompt_profiles,translation_runs,translation_run_requests RESTART IDENTITY; INSERT INTO translation_run_requests SELECT id,1,'enqueue_translation_runs.py' FROM generate_series(1,5000) AS id; INSERT INTO openai_batch_jobs (id,status,openai_batch_id) VALUES(1,'creating',NULL); INSERT INTO translation_prompt_profiles VALUES(1,'gpt-5.5')")
         self.now=datetime.now(b.TIMEZONE)
         client=SimpleNamespace(base_url='https://api.openai.com/v1/',responses=SimpleNamespace(input_tokens=SimpleNamespace(count=lambda **_:SimpleNamespace(input_tokens=32768))))
         self.body,self.quote=b.quote_request(client,dict(model=b.MODEL,instructions='translate',input=[dict(role='user',content='test')],tools=[dict(type='function',name='submit_translation')]),now=self.now)
@@ -59,6 +60,34 @@ CREATE TABLE translation_run_requests(id int primary key,requested_runs int,crea
     def seed(self,amount,start,end):
         entry=dict(scheme=b.SCHEME,reserved_micro_usd=amount,reserved_at=start.isoformat(),closed_at=end.isoformat() if end else None)
         with self.conn.cursor() as c:c.execute("INSERT INTO openai_batch_items(batch_job_id,custom_id,purpose,local_id,metadata) VALUES(1,'seed','translation',99999,%s::jsonb)",(json.dumps({'publication_budget':entry}),))
+    def test_rollout_waits_for_requests_and_uncertain_provider_hold(self):
+        with self.conn.cursor() as c:
+            self.assertEqual(rollout.select_phase(c), ("next", 0, 0, 0))
+            c.execute("UPDATE translation_run_requests SET status='pending' WHERE id=4")
+            c.execute("UPDATE translation_run_requests SET status='running' WHERE id=5")
+            c.execute("UPDATE translation_run_requests SET status='pending',created_by='paper:human-eval' WHERE id=6")
+            c.execute("UPDATE translation_run_requests SET status='pending',model=%s WHERE id=7", (b.NEXT_MODEL,))
+            self.assertEqual(rollout.select_phase(c), ("drain", 1, 1, 0))
+            c.execute("UPDATE translation_run_requests SET status='completed' WHERE id IN (4,5)")
+            c.execute("UPDATE openai_batch_jobs SET status='failed'")
+            c.execute("""INSERT INTO openai_batch_items
+                         (batch_job_id,custom_id,purpose,local_id,metadata,status)
+                         VALUES(1,'held','translation',5,%s::jsonb,'failed')""",
+                      (json.dumps({'publication_budget': {'model': b.MODEL, 'closed_at': None}}),))
+            self.assertEqual(rollout.select_phase(c), ("drain", 0, 0, 1))
+            b.close_reservations(c, 1)
+            self.assertEqual(rollout.select_phase(c), ("next", 0, 0, 0))
+
+    def test_legacy_and_next_model_share_same_cap(self):
+        self.seed(940000,self.now-timedelta(minutes=5),None)
+        self.assertIsInstance(self.attempt(1),dict)
+        client=SimpleNamespace(base_url='https://api.openai.com/v1/',responses=SimpleNamespace(input_tokens=SimpleNamespace(count=lambda **_:SimpleNamespace(input_tokens=100))))
+        next_body,next_quote=b.quote_request(client,{**self.body,'model':b.NEXT_MODEL},now=self.now)
+        with self.conn.cursor() as c:
+            with self.assertRaisesRegex(b.BudgetBlocked,'budget exhausted'):
+                b.reserve_item(c,job_id=1,custom_id='next',request_id=2,
+                               metadata={'model':b.NEXT_MODEL},quote=next_quote,body=next_body)
+
     def test_atomic_daily_cap_concurrency(self):
         with ThreadPoolExecutor(max_workers=30) as pool:results=list(pool.map(self.attempt,range(1,31)))
         admitted=[x for x in results if isinstance(x,dict)]

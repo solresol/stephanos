@@ -1912,9 +1912,9 @@ def main():
     args = parser.parse_args()
     if args.publication_budget and not (
         args.batch and args.api_mode == API_MODE_RESPONSES
-        and args.model == publication_budget.MODEL and args.profile_prefix == "gpt-5.5"
+        and args.model in publication_budget.PUBLICATION_MODELS and args.profile_prefix == "gpt-5.5"
     ):
-        parser.error("Publication budget requires Batch Responses, exact model gpt-6.1-sol and profile gpt-5.5")
+        parser.error("Publication budget requires Batch Responses, an approved Sol publication model and profile gpt-5.5")
 
     conn = get_connection()
     cur = conn.cursor()

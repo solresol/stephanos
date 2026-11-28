@@ -625,7 +625,18 @@ TRANSLATION_ENQUEUE_LIMIT="${TRANSLATION_ENQUEUE_LIMIT:-50}"
 # Batch checks this shared translation threshold before submission, not as a hard reservation.
 TRANSLATION_PUBLICATION_DAILY_TOKEN_LIMIT="${TRANSLATION_PUBLICATION_DAILY_TOKEN_LIMIT:-100000}"
 export TRANSLATION_ENQUEUE_LIMIT
-TRANSLATION_PUBLICATION_MODEL="${TRANSLATION_PUBLICATION_MODEL:-gpt-6.1-sol}"
+# Do not enqueue replacement-model requests until existing legacy requests and
+# provider reservations have drained. Keep the same scholarly prompt and cap.
+TRANSLATION_PUBLICATION_PHASE=blocked
+TRANSLATION_PUBLICATION_MODEL=
+if [ "$TRANSLATION_ENQUEUE_LIMIT" -gt 0 ]; then
+    TRANSLATION_PUBLICATION_PHASE="$(uv run publication_rollout.py 2> >(tee -a "$LOGFILE" >&2))" || TRANSLATION_PUBLICATION_PHASE=blocked
+    case "$TRANSLATION_PUBLICATION_PHASE" in
+        drain) TRANSLATION_PUBLICATION_MODEL=gpt-6.1-sol ;;
+        next) TRANSLATION_PUBLICATION_MODEL=gpt-6.2-sol ;;
+        *) echo "Warning: unable to verify publication rollout phase; no new publication work." | tee -a "$LOGFILE" ;;
+    esac
+fi
 TRANSLATION_PUBLICATION_API_MODE="${TRANSLATION_PUBLICATION_API_MODE:-responses}"
 TRANSLATION_PUBLICATION_REASONING_EFFORT="${TRANSLATION_PUBLICATION_REASONING_EFFORT:-medium}"
 TRANSLATION_GUIDANCE_LOOKAHEAD_LIMIT="${TRANSLATION_GUIDANCE_LOOKAHEAD_LIMIT:-75}"
@@ -639,6 +650,7 @@ if [ "$TRANSLATION_ENQUEUE_LIMIT" -gt 0 ] && [ "$TRANSLATION_GUIDANCE_LOOKAHEAD_
     publication_guidance_args=(
         uv run enqueue_translation_runs.py
         --profile gpt-5.5
+        --profile-version 3
         --source-document preferred
         --limit "$TRANSLATION_GUIDANCE_LOOKAHEAD_LIMIT"
         --missing-final
@@ -767,11 +779,12 @@ fi
 # Step 4e: Enqueue one preferred-source publication request per daily run after
 # the paper-facing approved-human reasoning lane. Without a letter filter, this
 # advances in canonical order from Alpha.
-if [ "$TRANSLATION_ENQUEUE_LIMIT" -gt 0 ]; then
+if [ "$TRANSLATION_PUBLICATION_PHASE" = next ]; then
     echo "Step 4e: Enqueuing translation run requests..." | tee -a "$LOGFILE"
     translation_enqueue_args=(
         uv run enqueue_translation_runs.py
         --profile gpt-5.5
+        --profile-version 3
         --source-document preferred
         --limit "$TRANSLATION_ENQUEUE_LIMIT"
         --model "$TRANSLATION_PUBLICATION_MODEL"
@@ -799,10 +812,15 @@ fi
 
 # Keep the existing publication prompt profile, recording the chosen model and
 # API mode on each request/run. This lane is independent of the model-comparison experiments.
-if [ "$TRANSLATION_ENQUEUE_LIMIT" -gt 0 ]; then
+if [ -n "$TRANSLATION_PUBLICATION_MODEL" ]; then
+    publication_version_args=()
+    if [ "$TRANSLATION_PUBLICATION_PHASE" = next ]; then
+        publication_version_args+=(--profile-version 3)
+    fi
     echo "Step 5p: Translating unpublished passages with ${TRANSLATION_PUBLICATION_MODEL}..." | tee -a "$LOGFILE"
     uv run translate_lemmas.py \
         --api-mode "$TRANSLATION_PUBLICATION_API_MODE" --model "$TRANSLATION_PUBLICATION_MODEL" --profile-prefix gpt-5.5 \
+        "${publication_version_args[@]}" \
         --request-limit "$TRANSLATION_ENQUEUE_LIMIT" \
         --run-limit "$TRANSLATION_ENQUEUE_LIMIT" \
         --daily-token-limit "$TRANSLATION_PUBLICATION_DAILY_TOKEN_LIMIT" \
