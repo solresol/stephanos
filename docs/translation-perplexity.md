@@ -51,12 +51,23 @@ translation or permission to retry.
 Before a paid run, verify Batch quota and retention posture of the existing
 project. Submit only selected SHA-verified files to the Batch Responses
 endpoint, with a local ledger of uploaded file and batch IDs to prevent
-double submission. Before results are imported, add an explicit validator
-and dry-run importer mapping each unique returned ID and actual model to
-its new experiment-only profile, exact original prompt version, frozen
-source/reference and core translation tool schema. Fail closed on partial,
-duplicate, wrong-model or malformed results. Import and submission are
-intentionally not implemented by this read-only preparation tool.
+double submission. No script submits requests.
+
+After a Batch is complete, match its input file ID and downloaded output file
+ID to the provider Batch ID in that ledger. Confirm there is no error file.
+Then validate the complete downloaded output and archived source:
+`uv run import_golden_backfill.py MANIFEST REQUEST_JSONL OUTPUT_JSONL --batch-id BATCH_ID --check-db`.
+Without the mode flag the validation is entirely offline. Any partial,
+duplicate, unexpected model (including an unconfirmed snapshot alias),
+invalid tool result, or cohort drift makes the whole arm fail validation.
+Once the read-only check passes, explicitly rerun with `--apply` in a
+maintenance window to insert an entire completed arm transactionally.
+Reapplying to an existing profile fails rather than overwriting it. The
+new profile is inactive, all request rows are already completed, and all
+runs are marked non-public for translation display. The existing benchmark
+generator still reads completed runs by profile, so a valid arm can appear
+in the public aggregate chart without changing the production translation
+pipeline or the approved human references.
 
 Observed input/output tokens and a nonbinding planning ceiling per version
 are in the manifest. The ceiling uses output cap × requests, historical
