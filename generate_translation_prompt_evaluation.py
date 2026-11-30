@@ -64,6 +64,7 @@ from site_navigation import (
     site_navigation_styles,
 )
 from source_documents import source_document_priority_sql
+from translation_perplexity import generate as generate_perplexity_report
 
 
 OUTPUT_DIR = Path("reference_site/statistics")
@@ -4330,6 +4331,10 @@ def render_main_page(
     html_parts.append("<h2>Prompt Version Summary</h2>")
     html_parts.append(render_summary_table(summaries))
     html_parts.append(render_unevaluable_table(unevaluable))
+    golden_perplexity_link = (
+        '<li><a href="translation_perplexity.html">Golden 100: translation scores and published OpenAI log-perplexity</a></li>'
+        if approved_human_only and corpus == CORPUS_PAPER_KAPPA_REVIEW else ""
+    )
     html_parts.append(
         f"""<h2>Downloadable Tables</h2>
 <ul>
@@ -4337,6 +4342,7 @@ def render_main_page(
   <li><a href="prompt_evaluation_rows.csv">Per-run comparison rows CSV</a></li>
   <li><a href="prompt_evaluation_repeatability.csv">Repeated-run values CSV</a></li>
   <li><a href="prompt_evaluation_model_timeline.html">OpenAI model timeline page</a></li>
+  {golden_perplexity_link}
   <li><a href="prompt_evaluation_model_timeline.csv">OpenAI model timeline CSV</a></li>
   <li><a href="prompt_evaluation_model_timeline_forecast.csv">OpenAI model timeline forecast CSV</a></li>
   <li><a href="prompt_evaluation_metric_length.html">Metric vs passage length page</a></li>
@@ -4758,6 +4764,10 @@ def generate_reports(
         all_metric_length_regressions,
         synthetic_zainaldi_rows,
     )
+    if approved_human_only and corpus == CORPUS_PAPER_KAPPA_REVIEW:
+        generate_perplexity_report(
+            (row for group in grouped_pair_rows.values() for row in group), OUTPUT_DIR
+        )
     MODEL_TIMELINE_PAGE.write_text(
         render_model_timeline_page(
             model_timeline_rows,

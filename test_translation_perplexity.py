@@ -1,0 +1,49 @@
+import unittest
+from unittest.mock import patch
+
+import translation_perplexity as report
+
+
+class GoldenCohort(unittest.TestCase):
+    def setUp(self):
+        self.rows = [dict(corpus="paper_kappa_review", profile_name="gpt-6.2-astra",
+                          profile_version=3, model="gpt-6.2-astra", corpus_order=i,
+                          corpus_source_row_id=i, lemma_id=i, human_translation_id=i,
+                          source_text_version_id=i, source_document="meineke",
+                          chrfpp=0.52) for i in range(1, 101)]
+        self.addCleanup(patch.stopall)
+        patch.object(report, "GOLDEN_SHA256", report.cohort_hash(self.rows)).start()
+
+    @staticmethod
+    def lookup(rows, profile="gpt-6.2-astra"):
+        return next(r for r in report.compare(rows) if r["profile"] == profile
+                    and r["prompt_version"] == 3)
+
+    def test_matched_cohort_passes_at_published_loss(self):
+        row = self.lookup(self.rows[::-1])
+        self.assertEqual(row["status"], "Plotted")
+        self.assertEqual(row["log_perplexity"], 0.761)
+        self.assertAlmostEqual(row["mean_chrfpp"], .52)
+
+    def test_same_size_with_different_reference_fails(self):
+        self.rows[0]["human_translation_id"] = 999
+        self.assertEqual(self.lookup(self.rows)["status"], "Incomplete or different cohort")
+
+    def test_unsupported_model_or_missing_loss_is_never_plotted(self):
+        self.rows[0]["model"] = "gpt-6.2-sol"
+        self.assertEqual(self.lookup(self.rows)["status"],
+                         "Complete; returned model not mapped to published release")
+        for row in self.rows:
+            row["profile_name"] = "gpt-6.2-sol"
+            row["model"] = "gpt-6.2-sol"
+        result = self.lookup(self.rows, "gpt-6.2-sol")
+        self.assertIsNone(result["log_perplexity"])
+        self.assertEqual(result["status"], "Complete; no comparable published loss")
+
+    def test_nonfinite_score_fails(self):
+        self.rows[0]["chrfpp"] = "nan"
+        self.assertEqual(self.lookup(self.rows)["status"], "Missing valid chrF++ scores")
+
+
+if __name__ == "__main__":
+    unittest.main()
