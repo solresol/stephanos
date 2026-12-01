@@ -58,6 +58,19 @@ class GoldenCohort(unittest.TestCase):
             self.assertGreater(left, right)
         self.assertIn("log-perplexity (cross-entropy loss", fig.axes[-1].get_xlabel())
 
+    def test_chart_url_changes_when_svg_changes(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            svg = Path(tmp) / "translation_perplexity.svg"
+            svg.write_bytes(b"<svg>original</svg>")
+            first = report.chart_image_src(svg)
+            self.assertTrue(first.startswith("translation_perplexity.svg?v="))
+            self.assertEqual(first, report.chart_image_src(svg))
+            svg.write_bytes(b"<svg>updated</svg>")
+            self.assertNotEqual(first, report.chart_image_src(svg))
+
     def test_nonfinite_score_fails(self):
         self.rows[0]["chrfpp"] = "nan"
         self.assertEqual(self.lookup(self.rows)["status"], "Missing valid chrF++ scores")

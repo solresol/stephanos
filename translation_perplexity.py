@@ -113,10 +113,17 @@ def plot(rows, path):
     plt.close(fig)
 
 
+def chart_image_src(svg_path: Path) -> str:
+    """Give updated SVG bytes a fresh URL without expiring other cached assets."""
+    return f"{svg_path.name}?v={hashlib.sha256(svg_path.read_bytes()).hexdigest()[:16]}"
+
+
 def generate(rows, directory: Path):
     directory.mkdir(parents=True, exist_ok=True)
     entries = compare(rows)
-    plot(entries, directory / "translation_perplexity.svg")
+    svg_path = directory / "translation_perplexity.svg"
+    plot(entries, svg_path)
+    image_src = chart_image_src(svg_path)
     fields = ["profile", "prompt_version", "pairs", "actual_models", "published_model",
               "log_perplexity", "mean_chrfpp", "status", "plot_label", "source_url"]
     with (directory / "translation_perplexity.csv").open("w", newline="", encoding="utf-8") as out:
@@ -149,7 +156,7 @@ chrF++ measures character and word overlap; it is not a human judgement of trans
 in the table within that panel. OpenAI reports some base-model values for groups of releases;
 translation runs use API models, so a match is at the release-family level, not proof of
 identical checkpoints. Some points may overlap. No missing perplexity is estimated.</p>
-<img src="translation_perplexity.svg" alt="Scatter plots of log-perplexity and mean chrF++ for V1, V2 and V3; full values follow in the table.">
+<img src="{image_src}" alt="Scatter plots of log-perplexity and mean chrF++ for V1, V2 and V3; full values follow in the table.">
 <h2>Coverage and scores</h2>
 <p>A point requires all 100 matching passage, source and reference IDs, valid scores and
 a mapped returned model. Pair counts alone do not establish a match.
