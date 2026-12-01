@@ -40,6 +40,24 @@ class GoldenCohort(unittest.TestCase):
         self.assertIsNone(result["log_perplexity"])
         self.assertEqual(result["status"], "Complete; no comparable published loss")
 
+    def test_log_perplexity_decreases_from_left_to_right(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+
+        points = [dict(profile="older", status="Plotted", prompt_version=3,
+                       log_perplexity=.99, mean_chrfpp=.40),
+                  dict(profile="newer", status="Plotted", prompt_version=3,
+                       log_perplexity=.761, mean_chrfpp=.52)]
+        with patch.object(Figure, "savefig", autospec=True) as save:
+            report.plot(points, "unused.svg")
+        fig = save.call_args.args[0]
+        self.assertEqual(len(fig.axes), 3)
+        for ax in fig.axes:
+            left, right = ax.get_xlim()
+            self.assertGreater(left, right)
+        self.assertIn("log-perplexity (cross-entropy loss", fig.axes[-1].get_xlabel())
+
     def test_nonfinite_score_fails(self):
         self.rows[0]["chrfpp"] = "nan"
         self.assertEqual(self.lookup(self.rows)["status"], "Missing valid chrF++ scores")

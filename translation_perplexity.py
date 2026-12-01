@@ -106,7 +106,9 @@ def plot(rows, path):
             ax.annotate(str(i+1), (x, y), xytext=(0, 6 + 7*(i % 2)),
                         textcoords="offset points", ha="center", fontsize=8, clip_on=True)
             r["plot_label"] = i+1
-    axes[-1].set_xlabel("OpenAI published base-model log-perplexity on internal code (lower is better)")
+    # The three panels share an x-axis; reverse it once, not once per panel.
+    axes[-1].invert_xaxis()
+    axes[-1].set_xlabel("OpenAI base-model log-perplexity (cross-entropy loss on internal code)")
     fig.savefig(path, format="svg", metadata={"Date": None})
     plt.close(fig)
 
@@ -138,7 +140,9 @@ padding:.45rem;text-align:left}} .scroll{{overflow:auto}}</style>
 <main><nav><a href="../">Stephanos</a> / <a href="prompt_evaluation.html">Prompt evaluation</a></nav>
 <h1>OpenAI log-perplexity and Stephanos translation scores</h1>
 <p>The horizontal axis uses <a href="{SOURCE}">OpenAI’s published base-model log-perplexity</a>,
-measured on its internal codebase, not on Greek. The vertical axis is mean passage-level
+also called cross-entropy loss, measured on its internal codebase, not on Greek.
+The horizontal axis runs from higher loss on the left to lower loss on the right.
+The vertical axis is mean passage-level
 chrF++ against the human translations for the same 100 Stephanos passages.
 chrF++ measures character and word overlap; it is not a human judgement of translation quality.</p>
 <p>Each panel uses a different version of the translation prompt. The numbers identify rows
