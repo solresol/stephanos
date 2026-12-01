@@ -87,13 +87,24 @@ def compare(rows):
     return results
 
 
+def model_annotation(profile):
+    if profile.startswith("gpt-4o-"):
+        return f"GPT-4o ({profile.removeprefix('gpt-4o-')})"
+    if profile == "gpt-4-turbo-2024-04-09":
+        return "GPT-4 Turbo"
+    if profile == "gpt-4.1-2025-04-14":
+        return "GPT-4.1"
+    return profile.replace("gpt-", "GPT-", 1).removesuffix("-sol").removesuffix("-astra") + (
+        " Sol" if profile.endswith("-sol") else " Astra" if profile.endswith("-astra") else "")
+
+
 def plot(rows, path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(3, 1, figsize=(10, 10), sharex=True, sharey=True,
-                             layout="constrained")
+    fig, axes = plt.subplots(3, 1, figsize=(12, 10.5), sharex=True, sharey=True)
+    fig.subplots_adjust(left=.23, right=.80, bottom=.075, top=.95, hspace=.24)
     for version, ax in zip(VERSIONS, axes):
         points = [r for r in rows if r["status"] == "Plotted" and r["prompt_version"] == version]
         ax.set_title(f"Prompt V{version}", loc="left", weight="bold")
@@ -101,12 +112,26 @@ def plot(rows, path):
         ax.grid(alpha=.2)
         if not points:
             ax.text(.5, .5, "No fully matched results", ha="center", transform=ax.transAxes)
-        for i, r in enumerate(points):
+        for r in points:
             x, y = math.exp(r["log_perplexity"]), 100*r["mean_chrfpp"]
-            ax.scatter(x, y, color="#134e75")
-            ax.annotate(str(i+1), (x, y), xytext=(0, 6 + 7*(i % 2)),
-                        textcoords="offset points", ha="center", fontsize=8, clip_on=True)
-            r["plot_label"] = i+1
+            ax.scatter(x, y, color="#134e75", s=26, zorder=3)
+            r["plot_label"] = model_annotation(r["profile"])
+        # Put the older half on the left and newer half on the right. Space
+        # each column vertically so nearly coincident snapshots stay legible.
+        ordered = sorted(points, key=lambda r: (-r["log_perplexity"], r["profile"]))
+        split = (len(ordered)+1)//2
+        for side, group in (("left", ordered[:split]), ("right", ordered[split:])):
+            group.sort(key=lambda r: (r["mean_chrfpp"], r["profile"]))
+            for i, r in enumerate(group):
+                rail_y = .5 if len(group)==1 else .09 + .82*i/(len(group)-1)
+                x, y = math.exp(r["log_perplexity"]), 100*r["mean_chrfpp"]
+                ax.annotate(r["plot_label"], (x, y),
+                            xytext=(-.025 if side=="left" else 1.025, rail_y),
+                            textcoords="axes fraction", ha="right" if side=="left" else "left",
+                            va="center", fontsize=9, color="#18354a",
+                            arrowprops=dict(arrowstyle="-", color="#7691a3", lw=.65,
+                                            shrinkA=4, shrinkB=3),
+                            annotation_clip=False, zorder=2)
     # The three panels share an x-axis; reverse it once, not once per panel.
     axes[-1].invert_xaxis()
     axes[-1].set_xlabel("OpenAI base-model perplexity on internal code (high to low)")
@@ -154,17 +179,17 @@ It was measured on OpenAI’s internal codebase, not on Greek. Higher perplexity
 The vertical axis is mean passage-level
 chrF++ against the human translations for the same 100 Stephanos passages.
 chrF++ measures character and word overlap; it is not a human judgement of translation quality.</p>
-<p>Each panel uses a different version of the translation prompt. The numbers identify rows
-in the table within that panel. OpenAI reports some base-model values for groups of releases;
+<p>Each panel uses a different version of the translation prompt. Model names label the plotted points;
+leader lines connect each name to its point. OpenAI reports some base-model values for groups of releases;
 translation runs use API models, so a match is at the release-family level, not proof of
 identical checkpoints. Some points may overlap. No missing perplexity is estimated.</p>
-<img src="{image_src}" alt="Scatter plots of raw perplexity and mean chrF++ for V1, V2 and V3; full values follow in the table.">
+<img src="{image_src}" alt="Scatter plots of raw perplexity and mean chrF++ for V1, V2 and V3 with model names next to each panel; full values follow in the table.">
 <h2>Coverage and scores</h2>
 <p>A point requires all 100 matching passage, source and reference IDs, valid scores and
 a mapped returned model. Pair counts alone do not establish a match.
 <a href="translation_perplexity.csv">Download CSV</a>.</p>
 <div class="scroll"><table><thead><tr><th>Profile</th><th>Prompt V</th><th>Pairs</th><th>API model IDs</th>
-<th>Published base model</th><th>Log-perplexity</th><th>Perplexity</th><th>Mean chrF++</th><th>Point</th><th>Status</th>
+<th>Published base model</th><th>Log-perplexity</th><th>Perplexity</th><th>Mean chrF++</th><th>Chart label</th><th>Status</th>
 </tr></thead><tbody>{''.join(table)}</tbody></table></div></main></html>
 """, encoding="utf-8")
     return entries

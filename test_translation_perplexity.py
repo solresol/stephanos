@@ -63,6 +63,14 @@ class GoldenCohort(unittest.TestCase):
         for coll, loss in zip(fig.axes[-1].collections, (.99, .761)):
             self.assertAlmostEqual(coll.get_offsets()[0, 0], math.exp(loss))
 
+    def test_chart_labels_distinguish_snapshots_and_use_actual_model_names(self):
+        self.assertEqual(report.model_annotation("gpt-6.2-astra"), "GPT-6.2 Astra")
+        self.assertEqual(report.model_annotation("gpt-5.4"), "GPT-5.4")
+        self.assertEqual(report.model_annotation("gpt-4o-2024-05-13"),
+                         "GPT-4o (2024-05-13)")
+        self.assertNotEqual(report.model_annotation("gpt-4o-2024-05-13"),
+                            report.model_annotation("gpt-4o-2024-11-20"))
+
     def test_chart_url_changes_when_svg_changes(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
