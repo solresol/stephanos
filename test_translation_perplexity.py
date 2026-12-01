@@ -1,3 +1,4 @@
+import math
 import unittest
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ class GoldenCohort(unittest.TestCase):
         row = self.lookup(self.rows[::-1])
         self.assertEqual(row["status"], "Plotted")
         self.assertEqual(row["log_perplexity"], 0.761)
+        self.assertAlmostEqual(row["perplexity"], math.exp(0.761))
         self.assertAlmostEqual(row["mean_chrfpp"], .52)
 
     def test_same_size_with_different_reference_fails(self):
@@ -40,7 +42,7 @@ class GoldenCohort(unittest.TestCase):
         self.assertIsNone(result["log_perplexity"])
         self.assertEqual(result["status"], "Complete; no comparable published loss")
 
-    def test_log_perplexity_decreases_from_left_to_right(self):
+    def test_raw_perplexity_decreases_from_left_to_right(self):
         import matplotlib
         matplotlib.use("Agg")
         from matplotlib.figure import Figure
@@ -56,7 +58,10 @@ class GoldenCohort(unittest.TestCase):
         for ax in fig.axes:
             left, right = ax.get_xlim()
             self.assertGreater(left, right)
-        self.assertIn("log-perplexity (cross-entropy loss", fig.axes[-1].get_xlabel())
+        self.assertEqual(fig.axes[-1].get_xscale(), "linear")
+        self.assertIn("base-model perplexity", fig.axes[-1].get_xlabel())
+        for coll, loss in zip(fig.axes[-1].collections, (.99, .761)):
+            self.assertAlmostEqual(coll.get_offsets()[0, 0], math.exp(loss))
 
     def test_chart_url_changes_when_svg_changes(self):
         from pathlib import Path

@@ -80,7 +80,8 @@ def compare(rows):
                 state = "Plotted"
             results.append(dict(profile=profile, prompt_version=version, pairs=len(group),
                                 actual_models="; ".join(models), published_model=label,
-                                log_perplexity=loss, mean_chrfpp=mean(scores) if scores and
+                                log_perplexity=loss, perplexity=math.exp(loss) if loss is not None else None,
+                                mean_chrfpp=mean(scores) if scores and
                                 None not in scores and cohort_hash(group) == GOLDEN_SHA256 else None,
                                 status=state))
     return results
@@ -101,14 +102,14 @@ def plot(rows, path):
         if not points:
             ax.text(.5, .5, "No fully matched results", ha="center", transform=ax.transAxes)
         for i, r in enumerate(points):
-            x, y = r["log_perplexity"], 100*r["mean_chrfpp"]
+            x, y = math.exp(r["log_perplexity"]), 100*r["mean_chrfpp"]
             ax.scatter(x, y, color="#134e75")
             ax.annotate(str(i+1), (x, y), xytext=(0, 6 + 7*(i % 2)),
                         textcoords="offset points", ha="center", fontsize=8, clip_on=True)
             r["plot_label"] = i+1
     # The three panels share an x-axis; reverse it once, not once per panel.
     axes[-1].invert_xaxis()
-    axes[-1].set_xlabel("OpenAI base-model log-perplexity (cross-entropy loss on internal code)")
+    axes[-1].set_xlabel("OpenAI base-model perplexity on internal code (high to low)")
     fig.savefig(path, format="svg", metadata={"Date": None})
     plt.close(fig)
 
@@ -125,7 +126,7 @@ def generate(rows, directory: Path):
     plot(entries, svg_path)
     image_src = chart_image_src(svg_path)
     fields = ["profile", "prompt_version", "pairs", "actual_models", "published_model",
-              "log_perplexity", "mean_chrfpp", "status", "plot_label", "source_url"]
+              "log_perplexity", "perplexity", "mean_chrfpp", "status", "plot_label", "source_url"]
     with (directory / "translation_perplexity.csv").open("w", newline="", encoding="utf-8") as out:
         writer = csv.DictWriter(out, fieldnames=fields)
         writer.writeheader()
@@ -136,19 +137,20 @@ def generate(rows, directory: Path):
             return "<td>" + escape("" if v is None else str(v)) + "</td>"
         table.append("<tr>" + "".join(map(cell, [r["profile"], r["prompt_version"], r["pairs"],
                         r["actual_models"], r["published_model"], r["log_perplexity"],
+                        f'{r["perplexity"]:.3f}' if r["perplexity"] is not None else None,
                         f'{100*r["mean_chrfpp"]:.2f}%' if r["mean_chrfpp"] is not None else None,
                         r.get("plot_label"), r["status"]])) + "</tr>")
     (directory / "translation_perplexity.html").write_text(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenAI log-perplexity and Stephanos translation scores</title>
+<title>OpenAI perplexity and Stephanos translation scores</title>
 <style>body{{font:1rem/1.5 system-ui;margin:2rem auto;max-width:72rem;padding:0 1rem}}
 img{{max-width:100%;height:auto}} table{{border-collapse:collapse}} th,td{{border-bottom:1px solid #ccc;
 padding:.45rem;text-align:left}} .scroll{{overflow:auto}}</style>
 <main><nav><a href="../">Stephanos</a> / <a href="prompt_evaluation.html">Prompt evaluation</a></nav>
-<h1>OpenAI log-perplexity and Stephanos translation scores</h1>
-<p>The horizontal axis uses <a href="{SOURCE}">OpenAI’s published base-model log-perplexity</a>,
-also called cross-entropy loss, measured on its internal codebase, not on Greek.
-The horizontal axis runs from higher loss on the left to lower loss on the right.
+<h1>OpenAI perplexity and Stephanos translation scores</h1>
+<p>The horizontal axis shows raw perplexity on a linear scale, calculated as exp(log-perplexity)
+from <a href="{SOURCE}">OpenAI’s published base-model cross-entropy loss</a>.
+It was measured on OpenAI’s internal codebase, not on Greek. Higher perplexity is on the left.
 The vertical axis is mean passage-level
 chrF++ against the human translations for the same 100 Stephanos passages.
 chrF++ measures character and word overlap; it is not a human judgement of translation quality.</p>
@@ -156,13 +158,13 @@ chrF++ measures character and word overlap; it is not a human judgement of trans
 in the table within that panel. OpenAI reports some base-model values for groups of releases;
 translation runs use API models, so a match is at the release-family level, not proof of
 identical checkpoints. Some points may overlap. No missing perplexity is estimated.</p>
-<img src="{image_src}" alt="Scatter plots of log-perplexity and mean chrF++ for V1, V2 and V3; full values follow in the table.">
+<img src="{image_src}" alt="Scatter plots of raw perplexity and mean chrF++ for V1, V2 and V3; full values follow in the table.">
 <h2>Coverage and scores</h2>
 <p>A point requires all 100 matching passage, source and reference IDs, valid scores and
 a mapped returned model. Pair counts alone do not establish a match.
 <a href="translation_perplexity.csv">Download CSV</a>.</p>
 <div class="scroll"><table><thead><tr><th>Profile</th><th>Prompt V</th><th>Pairs</th><th>API model IDs</th>
-<th>Published base model</th><th>Log-perplexity</th><th>Mean chrF++</th><th>Point</th><th>Status</th>
+<th>Published base model</th><th>Log-perplexity</th><th>Perplexity</th><th>Mean chrF++</th><th>Point</th><th>Status</th>
 </tr></thead><tbody>{''.join(table)}</tbody></table></div></main></html>
 """, encoding="utf-8")
     return entries
